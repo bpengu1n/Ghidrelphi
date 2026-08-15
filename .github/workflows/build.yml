@@ -19,6 +19,10 @@ on:
         description: 'Extension source directory (the one holding build.gradle)'
         type: string
         default: '.'
+      fidbf:
+        description: 'Path to the committed raw FID database (LFS), relative to repo root'
+        type: string
+        default: 'data/fid/delphi.fidbf'
     outputs:
       versions:
         description: 'JSON map of series -> resolved Ghidra version'
@@ -117,6 +121,40 @@ jobs:
       matrix: ${{ fromJson(needs.resolve.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
+        # Key the cache on the LFS object IDs, so it invalidates only when the
+        # tracked binary actually changes.
+        - name: Compute LFS cache key
+          id: lfs-key
+          run: |
+            git lfs ls-files -l | cut -d' ' -f1 | sort > .lfs-assets-id
+            echo "hash=$(sha256sum .lfs-assets-id | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+        - name: Cache LFS objects
+          uses: actions/cache@v4
+          with:
+            path: .git/lfs
+            key: lfs-${{ steps.lfs-key.outputs.hash }}
+
+        # No-op when the cache restored every object; otherwise fetches the
+        # missing ones only.
+        - name: Fetch any missing LFS objects
+          run: git lfs pull
+
+        # A cache restore repopulates .git/lfs but leaves the working tree
+        # holding pointer files -- this materialises the real content.
+        - name: Materialise LFS files in working tree
+          run: git lfs checkout
+      - name: Verify LFS object resolved
+        run: |
+          f="${{ inputs.fidbf }}"
+          if [ ! -f "$f" ]; then
+            echo "::error::FID database not found at $f"; exit 1
+          fi
+          if head -c 100 "$f" | grep -q 'git-lfs.github.com/spec'; then
+            echo "::error::$f is still an LFS pointer -- checkout did not fetch LFS objects"
+            exit 1
+          fi
+          echo "FID database: $f ($(stat -c%s "$f") bytes)"
 
       # Ghidra 12.x: application.java.min=21, application.java.compiler=21
       - name: Set up JDK 21
@@ -162,7 +200,9 @@ jobs:
 
       - name: Build extension
         working-directory: ${{ inputs.ext-dir }}
-        run: gradle -PGHIDRA_INSTALL_DIR="$GHIDRA_INSTALL_DIR"
+        run: |
+          gradle -PGHIDRA_INSTALL_DIR="$GHIDRA_INSTALL_DIR" \
+                 -PFIDBF="$GITHUB_WORKSPACE/${{ inputs.fidbf }}"
 
       # buildExtension.gradle names the zip
       # ghidra_<ghidraVersion>_<date>_<ExtName>.zip, so the artifacts are
