@@ -121,29 +121,29 @@ jobs:
       matrix: ${{ fromJson(needs.resolve.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
-        # Key the cache on the LFS object IDs, so it invalidates only when the
-        # tracked binary actually changes.
-        - name: Compute LFS cache key
-          id: lfs-key
-          run: |
-            git lfs ls-files -l | cut -d' ' -f1 | sort > .lfs-assets-id
-            echo "hash=$(sha256sum .lfs-assets-id | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      # Key the cache on the LFS object IDs, so it invalidates only when the
+      # tracked binary actually changes.
+      - name: Compute LFS cache key
+        id: lfs-key
+        run: |
+          git lfs ls-files -l | cut -d' ' -f1 | sort > .lfs-assets-id
+          echo "hash=$(sha256sum .lfs-assets-id | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
-        - name: Cache LFS objects
-          uses: actions/cache@v4
-          with:
-            path: .git/lfs
-            key: lfs-${{ steps.lfs-key.outputs.hash }}
+      - name: Cache LFS objects
+        uses: actions/cache@v4
+        with:
+          path: .git/lfs
+          key: lfs-${{ steps.lfs-key.outputs.hash }}
 
-        # No-op when the cache restored every object; otherwise fetches the
-        # missing ones only.
-        - name: Fetch any missing LFS objects
-          run: git lfs pull
+      # No-op when the cache restored every object; otherwise fetches the
+      # missing ones only.
+      - name: Fetch any missing LFS objects
+        run: git lfs pull
 
-        # A cache restore repopulates .git/lfs but leaves the working tree
-        # holding pointer files -- this materialises the real content.
-        - name: Materialise LFS files in working tree
-          run: git lfs checkout
+      # A cache restore repopulates .git/lfs but leaves the working tree
+      # holding pointer files -- this materialises the real content.
+      - name: Materialise LFS files in working tree
+        run: git lfs checkout
       - name: Verify LFS object resolved
         run: |
           f="${{ inputs.fidbf }}"
