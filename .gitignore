@@ -1,0 +1,6 @@
+*__pycache__
+*.pyc
+.gradle
+*.DS_Store
+data/kbs/*
+dist

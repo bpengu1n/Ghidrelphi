@@ -1,0 +1,179 @@
+# Reusable build: resolve the latest patch release of each Ghidra series, then
+# build Ghidrelphi against each one.
+#
+# Ghidra release assets carry an unguessable build-date suffix
+# (ghidra_12.1.2_PUBLIC_20251111.zip), so the download URL has to be resolved
+# from the GitHub API rather than constructed. GITHUB_TOKEN is used purely to
+# avoid the low unauthenticated rate limit.
+
+name: build
+
+on:
+  workflow_call:
+    inputs:
+      series:
+        description: 'JSON array of Ghidra series to build against, e.g. ["12.0","12.1"]'
+        type: string
+        default: '["12.0","12.1"]'
+      ext-dir:
+        description: 'Extension source directory (the one holding build.gradle)'
+        type: string
+        default: '.'
+    outputs:
+      versions:
+        description: 'JSON map of series -> resolved Ghidra version'
+        value: ${{ jobs.resolve.outputs.versions }}
+
+permissions:
+  contents: read
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Work out the newest patch release in each requested series, and the URL of
+  # its distribution zip.
+  # ---------------------------------------------------------------------------
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+      versions: ${{ steps.pick.outputs.versions }}
+    steps:
+      - name: Resolve latest Ghidra release per series
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERIES: ${{ inputs.series }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, re
+
+          series = json.loads(os.environ["SERIES"])
+
+          # --paginate: the release we want may not be on page 1 once a series
+          # has aged (12.0.x is several releases back by the time 12.1.x lands).
+          raw = subprocess.run(
+              ["gh", "api", "--paginate",
+               "repos/NationalSecurityAgency/ghidra/releases"],
+              capture_output=True, text=True, check=True).stdout
+
+          # --paginate concatenates JSON arrays; normalise to one list
+          releases = []
+          dec = json.JSONDecoder()
+          idx = 0
+          while idx < len(raw):
+              while idx < len(raw) and raw[idx].isspace():
+                  idx += 1
+              if idx >= len(raw):
+                  break
+              obj, end = dec.raw_decode(raw, idx)
+              releases.extend(obj if isinstance(obj, list) else [obj])
+              idx = end
+
+          asset_re = re.compile(r"^ghidra_(\d+\.\d+(?:\.\d+)?)_PUBLIC_\d+\.zip$")
+
+          best = {}     # series -> (version_tuple, version_str, url)
+          for rel in releases:
+              if rel.get("draft") or rel.get("prerelease"):
+                  continue
+              for asset in rel.get("assets", []):
+                  m = asset_re.match(asset["name"])
+                  if not m:
+                      continue
+                  ver = m.group(1)
+                  parts = tuple(int(x) for x in ver.split("."))
+                  ser = "%d.%d" % (parts[0], parts[1])
+                  if ser not in series:
+                      continue
+                  key = parts + (0,) * (3 - len(parts))
+                  if ser not in best or key > best[ser][0]:
+                      best[ser] = (key, ver, asset["browser_download_url"])
+
+          missing = [s for s in series if s not in best]
+          if missing:
+              raise SystemExit("no Ghidra release found for series: %s" % missing)
+
+          matrix = {"include": [
+              {"series": s, "version": best[s][1], "url": best[s][2]}
+              for s in series
+          ]}
+          versions = {s: best[s][1] for s in series}
+
+          for s in series:
+              print("%s -> %s" % (s, best[s][1]))
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write("matrix=%s\n" % json.dumps(matrix))
+              fh.write("versions=%s\n" % json.dumps(versions))
+          PY
+
+  # ---------------------------------------------------------------------------
+  # Build one extension zip per Ghidra series.
+  # ---------------------------------------------------------------------------
+  build:
+    needs: resolve
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.resolve.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Ghidra 12.x: application.java.min=21, application.java.compiler=21
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # Ghidra 12.x: application.gradle.min=8.5 (no max)
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10'
+
+      # The distribution zip is ~400 MB, so cache it per resolved version.
+      - name: Cache Ghidra ${{ matrix.version }}
+        id: cache-ghidra
+        uses: actions/cache@v4
+        with:
+          path: ghidra-dist
+          key: ghidra-${{ matrix.version }}
+
+      - name: Download Ghidra ${{ matrix.version }}
+        if: steps.cache-ghidra.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ghidra-dist
+          curl -sSL --fail -o ghidra-dist/ghidra.zip "${{ matrix.url }}"
+
+      - name: Unpack Ghidra
+        run: |
+          mkdir -p ghidra
+          unzip -q ghidra-dist/ghidra.zip -d ghidra
+          # the zip contains a single ghidra_<ver>_PUBLIC directory
+          echo "GHIDRA_INSTALL_DIR=$(echo "$PWD"/ghidra/ghidra_*_PUBLIC)" >> "$GITHUB_ENV"
+
+      - name: Show build environment
+        run: |
+          echo "Ghidra series : ${{ matrix.series }}"
+          echo "Ghidra version: ${{ matrix.version }}"
+          echo "Install dir   : $GHIDRA_INSTALL_DIR"
+          java -version
+          gradle --version | head -5
+
+      - name: Build extension
+        working-directory: ${{ inputs.ext-dir }}
+        run: gradle -PGHIDRA_INSTALL_DIR="$GHIDRA_INSTALL_DIR"
+
+      # buildExtension.gradle names the zip
+      # ghidra_<ghidraVersion>_<date>_<ExtName>.zip, so the artifacts are
+      # already distinguishable per series without renaming.
+      - name: Show produced artifacts
+        working-directory: ${{ inputs.ext-dir }}
+        run: ls -la dist/
+
+      - name: Upload extension zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ghidrelphi-ghidra-${{ matrix.version }}
+          path: ${{ inputs.ext-dir }}/dist/*.zip
+          if-no-files-found: error

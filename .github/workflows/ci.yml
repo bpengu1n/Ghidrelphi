@@ -1,0 +1,24 @@
+# Continuous integration: build against the latest patch of each supported
+# Ghidra series on every push and pull request to main. No release is cut here;
+# see release.yml, which runs on tags.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+    # tags are handled by release.yml -- avoid building everything twice
+    tags-ignore: ['**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      series: '["12.0","12.1"]'
+      ext-dir: '.'

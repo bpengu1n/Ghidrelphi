@@ -1,0 +1,67 @@
+// Ghidra extension build for Ghidrelphi.
+//
+//   gradle -PGHIDRA_INSTALL_DIR=/path/to/ghidra
+//   (or export GHIDRA_INSTALL_DIR)
+//
+// Optional: bundle a Function ID database so it is auto-registered on install.
+//
+//   gradle -PGHIDRA_INSTALL_DIR=... -PFIDBF=/path/to/delphi.fidbf
+//
+// The bundled file MUST be a RAW database (.fidbf), not a packed one (.fidb).
+// Ghidra's FidFileManager.findDeliveredFidFiles() auto-discovers installed FID
+// data via Application.findFilesByExtensionInApplication(".fidbf") -- packed
+// .fidb files are only ever found through per-user Preferences, so a .fidb
+// placed here would be silently ignored. Convert with the bundled
+// ConvertFidbToRaw.java script.
+
+def ghidraInstallDir
+
+if (System.env.GHIDRA_INSTALL_DIR) {
+    ghidraInstallDir = System.env.GHIDRA_INSTALL_DIR
+}
+else if (project.hasProperty("GHIDRA_INSTALL_DIR")) {
+    ghidraInstallDir = project.getProperty("GHIDRA_INSTALL_DIR")
+}
+
+if (!ghidraInstallDir) {
+    throw new GradleException("GHIDRA_INSTALL_DIR is not defined!")
+}
+
+apply from: new File(ghidraInstallDir).getCanonicalPath() + "/support/buildExtension.gradle"
+
+// ---- optional FID database bundling -------------------------------------
+def fidbf = null
+if (System.env.FIDBF) {
+    fidbf = System.env.FIDBF
+}
+else if (project.hasProperty("FIDBF")) {
+    fidbf = project.getProperty("FIDBF")
+}
+
+task stageFid {
+    doLast {
+        if (fidbf) {
+            def src = file(fidbf)
+            if (!src.exists()) {
+                throw new GradleException("FIDBF not found: ${fidbf}")
+            }
+            if (!src.name.toLowerCase().endsWith(".fidbf")) {
+                throw new GradleException(
+                    "FIDBF must be a RAW database ending in .fidbf (got ${src.name}). " +
+                    "Ghidra only auto-discovers .fidbf; convert your .fidb with " +
+                    "ghidra_scripts/ConvertFidbToRaw.java")
+            }
+            copy {
+                from src
+                into file("data/fid")
+            }
+            println "bundled FID database: ${src.name} (${src.length()} bytes)"
+        }
+        else {
+            println "no FID database bundled (pass -PFIDBF=/path/to/x.fidbf to include one)"
+        }
+    }
+}
+
+// stage the FID file before the zip is assembled
+tasks.matching { it.name == "buildExtension" }.all { it.dependsOn stageFid }

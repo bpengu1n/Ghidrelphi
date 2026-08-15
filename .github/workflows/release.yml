@@ -1,0 +1,95 @@
+# Release: on a version tag, build Ghidrelphi against the latest patch release
+# of each supported Ghidra series and publish them all in one GitHub release.
+#
+# Trigger:  git tag v0.2 && git push origin v0.2
+#
+# The release contains one zip per Ghidra series, e.g.
+#     ghidra_12.0.3_20260214_Ghidrelphi.zip
+#     ghidra_12.1.2_20260214_Ghidrelphi.zip
+# Users install the one matching their Ghidra: the Extensions dialog shows a
+# row in red when the extension's recorded version (which buildExtension.gradle
+# fills in from the Ghidra it was built against) differs from the running
+# Ghidra.
+
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build and release'
+        required: true
+
+permissions:
+  contents: write        # required to create the release
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      series: '["12.0","12.1"]'
+      ext-dir: '.'
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download built extensions
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: Ghidrelphi-ghidra-*
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -la artifacts/
+
+      - name: Compose release notes
+        id: notes
+        env:
+          VERSIONS: ${{ needs.build.outputs.versions }}
+        run: |
+          {
+            echo 'body<<GHIDRELPHI_EOF'
+            echo "## Ghidrelphi ${GITHUB_REF_NAME}"
+            echo
+            echo "Built against the latest patch release of each supported Ghidra series:"
+            echo
+            python3 - <<'PY'
+          import json, os
+          for series, version in sorted(json.loads(os.environ["VERSIONS"]).items()):
+              print("* Ghidra %s series -> built against **%s**" % (series, version))
+          PY
+            echo
+            echo "### Installing"
+            echo
+            echo "Download the zip matching your Ghidra version, then"
+            echo "**File -> Install Extensions -> +**, pick the zip, and restart Ghidra."
+            echo
+            echo "Install to the *user* extensions directory (which is what the"
+            echo "Install Extensions dialog does). Extensions placed inside the Ghidra"
+            echo "installation folder are excluded from the \"New Plugins Found!\" prompt."
+            echo
+            echo "### Enabling the Delphi Forms window"
+            echo
+            echo "Extension plugins are not added to a tool automatically. In the"
+            echo "CodeBrowser: **File -> Configure -> Ghidra Core -> Configure**, tick"
+            echo "**DelphiFormViewerPlugin**. This is a one-time step per tool."
+            echo 'GHIDRELPHI_EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: Ghidrelphi ${{ github.event.inputs.tag || github.ref_name }}
+          body: ${{ steps.notes.outputs.body }}
+          files: artifacts/*.zip
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
