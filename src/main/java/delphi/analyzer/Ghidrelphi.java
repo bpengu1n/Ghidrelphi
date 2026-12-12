@@ -18,7 +18,7 @@ package delphi.analyzer;
 public final class Ghidrelphi {
 
 	/** Ghidrelphi's own release version, independent of the Ghidra version. */
-	public static final String VERSION = "0.2";
+	public static final String VERSION = "0.2.2";
 
 	public static final String NAME = "Ghidrelphi";
 

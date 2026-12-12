@@ -243,7 +243,7 @@ Cutting a release:
 
 ```bash
 # bump Ghidrelphi.VERSION and the description= line first
-git tag v0.2 && git push origin v0.2
+git tag v0.2.2 && git push origin v0.2.2
 ```
 
 Why the Ghidra download URL is resolved rather than constructed: release assets
@@ -271,7 +271,7 @@ Ghidrelphi carries **two** versions, and they are not the same thing:
 | Where | Value | Meaning |
 |---|---|---|
 | `extension.properties` → `version` | `@extversion@` | **Must stay as-is.** `buildExtension.gradle` substitutes the *Ghidra* version (`filter(ReplaceTokens, tokens: [extversion: ghidra_version])`), and the Extensions dialog shows the row in **red** when it does not match the running Ghidra. Putting a product version here makes Ghidrelphi look permanently incompatible. |
-| `Ghidrelphi.VERSION` (+ the properties `description`) | `0.2` | Ghidrelphi's own release version. Stamped into analyzer log lines and the Delphi Forms pane. |
+| `Ghidrelphi.VERSION` (+ the properties `description`) | `0.2.2` | Ghidrelphi's own release version. Stamped into analyzer log lines and the Delphi Forms pane. |
 
 To cut a release, bump `Ghidrelphi.VERSION` and the number in the
 `description=` line of `extension.properties`. Leave `version=@extversion@`
